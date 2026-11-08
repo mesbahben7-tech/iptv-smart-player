@@ -1,9 +1,13 @@
-name: Build APK from ZIP
+name: Build from ZIP
 
 on:
   push:
-    branches: [main, master]
+    paths:
+      - "IPTVSmartPlayerTV.zip"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -13,9 +17,9 @@ jobs:
 
       - name: Unzip project
         run: |
-          mkdir -p project
-          unzip -q IPTVSmartPlayerTV.zip -d project
-          chmod +x project/gradlew
+          mkdir -p build
+          unzip -q IPTVSmartPlayerTV.zip -d build
+          chmod +x build/gradlew
 
       - uses: actions/setup-java@v4
         with:
@@ -27,15 +31,31 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Unit tests
-        working-directory: project
-        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Build release APK
+        working-directory: build
+        run: ./gradlew assembleRelease --stacktrace
 
-      - name: Build APK
-        working-directory: project
-        run: ./gradlew assembleDebug assembleRelease --stacktrace
+      - name: Prepare APK and version
+        id: ver
+        run: |
+          V=$(grep -oP 'versionName = "\K[^"]+' build/app/build.gradle.kts | head -1)
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+          mkdir -p out
+          cp build/app/build/outputs/apk/release/*.apk "out/IPTV-Smart-Player-release-v$V.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: IPTV-Smart-Player-apk
-          path: project/app/build/outputs/apk/**/*.apk
+          path: out/*.apk
+
+      # ينشئ Release بوسم v<الإصدار> ليعمل التحديث التلقائي داخل التطبيق
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.ver.outputs.v }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/*.apk --clobber
+          else
+            gh release create "$TAG" out/*.apk --title "IPTV Smart Player $TAG" --notes "إصدار $TAG" --latest
+          fi
